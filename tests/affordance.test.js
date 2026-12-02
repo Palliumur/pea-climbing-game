@@ -26,9 +26,9 @@ test('shoulder effort has different thresholds and bounded gains without erasing
  for(const p of [thin,mid,thick]){near(shoulderBonus(p,p.threshold),0);near(shoulderBonus(p,99),p.maxBonus);}
  assert.ok(thick.preference*(1+thick.maxBonus)<thin.preference);
 });
-test('quiet neutral calibration precedes alternating shoulder recognition',()=>{
+test('initialization completes even when someone is already alternating their shoulders',()=>{
  const r=new ShoulderRhythm();for(let i=0;i<25;i++)r.update(points(.25*Math.sin(i)),i/15);
- assert.equal(r.ready,false);
+ assert.equal(r.ready,true);
  const rhythmic=gesture(t=>.3*Math.sin(t*Math.PI*1.4));assert.ok(rhythmic.ready);assert.ok(rhythmic.value(12)>.45);
 });
 test('a held twist, small tracking jitter, and whole body translation cannot accelerate',()=>{
@@ -37,9 +37,11 @@ test('a held twist, small tracking jitter, and whole body translation cannot acc
  assert.equal(r.value(12),0);
 });
 test('excessive shaking is rejected and a stopped or lost gesture expires',()=>{
- assert.equal(gesture(t=>.3*Math.sin(t*Math.PI*6)).value(12),0);
- const r=gesture(t=>.4*Math.sin(t*Math.PI*1.4));assert.ok(r.value(12)>.6);
- assert.ok(r.value(18)<.01);r.update(null,13);assert.equal(r.value(13),0);
+ const excessive=gesture(t=>.3*Math.sin(t*Math.PI*6));assert.equal(excessive.value(12),0);
+ assert.ok(excessive.snapshot(12).cadence>2.65,'diagnostics retain the reason for rejection');
+ const r=gesture(t=>.4*Math.sin(t*Math.PI*1.4));assert.ok(r.value(12)>.45);
+ assert.ok(r.value(18)<.01);assert.equal(r.snapshot(18).status,'ready');
+ r.update(null,13);assert.equal(r.value(13),0);
 });
 test('lateral direction focuses a reachable support without choosing its diameter',()=>{
  const s=new PeaSimulation(),f=new SupportFocus();s.setDirection(1);
@@ -57,9 +59,38 @@ test('focus dwell rejects short reversals and clears on tracking loss',()=>{
 test('remote focus does not slow free exploration; modulation eases near a support',()=>{
  const s=new PeaSimulation(),f=new SupportFocus();s.setDirection(-1);
  for(let i=0;i<30;i++)f.update(s,.05);near(f.rate,1);
- s.head.x=-3;s.nodes.at(-1).x=-3;const result=f.update(s,.05);assert.ok(result.rate<1&&result.rate>.98);
+ s.head.x=-3;s.nodes.at(-1).x=-3;const result=f.update(s,.05);
+ assert.ok(result.rate<1&&result.rate>supportProfile(SUPPORTS[0]).preference);
  for(let i=0;i<200;i++)f.update(s,.05);
  assert.ok(Math.abs(f.rate-supportProfile(SUPPORTS[0]).preference)<1e-6);
+});
+
+test('normal fast alternating shoulders at 1.6–2.5 Hz sustain a measurable drive',()=>{
+ for(const hz of [1.6,2,2.5]){
+  const r=gesture(t=>.22*Math.sin(t*Math.PI*2*hz));
+  assert.ok(r.value(12)>.6,`${hz} Hz is a usable gesture, not a tracking error`);
+ }
+ const slow=gesture(t=>.22*Math.sin(t*Math.PI*1.4)),fast=gesture(t=>.22*Math.sin(t*Math.PI*4));
+ assert.ok(fast.value(12)>slow.value(12)+.15,'faster valid alternation increases drive');
+});
+test('motion may begin before calibration, with a nonzero natural shoulder angle',()=>{
+ const r=new ShoulderRhythm();
+ for(let i=0;i<180;i++)r.update(points(.18+.24*Math.sin(i/15*Math.PI*3.2)),i/15);
+ assert.ok(r.ready);assert.ok(r.value(12)>.6);
+});
+test('a highlighted target accepts effort before entering its near-distance preference zone',()=>{
+ const sim=new PeaSimulation(),f=new SupportFocus();sim.setDirection(-1);
+ let out;for(let i=0;i<80;i++)out=f.update(sim,.05,.8);
+ assert.equal(out.id,'S01');assert.equal(out.influence,0);
+ assert.ok(out.response>.23);assert.ok(out.rate>1.23);
+ const noTarget=new SupportFocus();sim.setDirection(0);
+ for(let i=0;i<80;i++)out=noTarget.update(sim,.05,1);
+ assert.equal(out.id,null);near(out.rate,1);
+});
+test('invalid coordinates report a signal failure and cancel stale acceleration',()=>{
+ const r=gesture(t=>.3*Math.sin(t*Math.PI*3.2));assert.ok(r.value(12)>.6);
+ const invalid=points(0);invalid[11].y=NaN;r.update(invalid,12);
+ assert.equal(r.value(12),0);assert.equal(r.snapshot(12).status,'low-confidence');
 });
 test('visual focus and effort evaluation never move the organism or create contacts',()=>{
  const s=new PeaSimulation(),f=new SupportFocus(),before=JSON.stringify(s);s.setDirection(1);

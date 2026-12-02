@@ -1,6 +1,6 @@
 import {PeaSimulation, bodyPoseFromLandmarks} from './simulation.js?v=affordance-1';
 import {PeaScene} from './scene.js?v=affordance-1';
-import {ShoulderRhythm,SupportFocus} from './affordance.js?v=affordance-1';
+import {ShoulderRhythm,SupportFocus} from './affordance.js?v=shoulder-response-2';
 
 const video = document.getElementById('video');
 const overlay = document.getElementById('poseOverlay');
@@ -27,6 +27,10 @@ let manualDegrees = 0;
 let paused = false;
 let previousFrame = 0;
 let errorTimer;
+let diagnostics=null;
+if(new URLSearchParams(location.search).get('diagnostics')==='shoulders'){
+  import('./diagnostics.js?v=shoulder-response-2').then(({createDiagnostics})=>{diagnostics=createDiagnostics();});
+}
 
 function showHint(message, error = false) {
   if (hint.textContent !== message) hint.textContent = message;
@@ -202,7 +206,7 @@ function infer(now) {
       current.lastSeen = now;
       current.tracking = true;
       shoulders.update(worldLandmarks?.[0],now/1000);
-      showHint(shoulders.ready?'Lean to guide. Gently alternate shoulders forward to encourage growth.':'Stand comfortably still for a moment, then lean to guide.');
+      showHint('Lean left or right. The pea explores in 3D.');
     } else shoulders.update(null,now/1000);
   } catch {
     closeCamera('Tracking interrupted. Enable the camera to retry.');
@@ -238,6 +242,8 @@ function frame(now) {
   if (visible) infer(now);
   const active = visible && !paused && (manual || session?.tracking === true);
   const feedback=focus.update(sim,dt,session?.tracking?shoulders.value(now/1000):0,active);
+  diagnostics?.update({now:now/1000,shoulders:shoulders.snapshot(now/1000),feedback,
+    tracking:session?.tracking===true,paused,phase:sim.phase});
   world.setFocus(feedback);
   if (active) sim.step(dt,feedback.rate);
   world.render(now / 1000, active);
