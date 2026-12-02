@@ -5,7 +5,7 @@ import {CapsuleField,leafRandom} from './foliage.js?v=habitat-1';
 import {inkMap,leafGeometry,leafMaterial} from './botanical.js?v=habitat-1';
 
 import {clearShells} from './supports.js?v=spatial-orbit-1';
-import {soilMesh,shellMesh} from './habitat.js';
+import {soilMesh,shellMesh} from './habitat.js?v=affordance-1';
 const V=(p)=>new THREE.Vector3(p.x,p.y,p.z??0);
 function disposeChildren(group){for(const child of [...group.children]){group.remove(child);child.traverse(o=>{if(o.isMesh)o.geometry?.dispose();});}}
 
@@ -37,7 +37,8 @@ export class PeaScene{
     this.plant=new THREE.Group();this.scene.add(this.plant);this.stem=new GrowingTube(this.stemMat,.022,240,8,true);this.stem.castShadow=true;this.plant.add(this.stem);
     this.tendrils=new THREE.Group();this.plant.add(this.tendrils);this.connectionGroup=new THREE.Group();this.plant.add(this.connectionGroup);this.foliage=new THREE.Group();this.plant.add(this.foliage);
     this.soil=soilMesh(innerWidth<700);this.scene.add(this.soil);
-    this.sim.supports.forEach(s=>this.scene.add(shellMesh(s)));
+    this.shells=this.sim.supports.map(s=>{const mesh=shellMesh(s);this.scene.add(mesh);return {id:s.id,mesh};});
+    this.focus={id:null,rate:1,response:0};this.lastRender=null;this.focusClock=0;
     this.trail=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:'#a8c2aa',transparent:true,opacity:.36,depthWrite:false}));this.scene.add(this.trail);
     this.apexBud=new THREE.Group();this.plant.add(this.apexBud);this.budBlades=[];
     for(let i=0;i<3;i++){
@@ -48,7 +49,9 @@ export class PeaScene{
     this.resize=()=>{
       const w=container.clientWidth,h=container.clientHeight;if(!w||!h)return;
       this.camera.aspect=w/h;this.camera.updateProjectionMatrix();this.renderer.setSize(w,h);
-      this.filamentHeight.value=h;this.soil.userData.pixelScale.value=h*this.renderer.getPixelRatio()*.5;this.frameCamera(true);
+      this.filamentHeight.value=h;this.soil.userData.pixelScale.value=h*this.renderer.getPixelRatio()*.5;
+      for(const {mesh} of this.shells)mesh.userData.grains.material.uniforms.pixelScale.value=this.soil.userData.pixelScale.value;
+      this.frameCamera(true);
     };
     this.observer=new ResizeObserver(this.resize);this.observer.observe(container);this.resize();
   }
@@ -117,6 +120,8 @@ export class PeaScene{
     stalk.update([attachment,mid,root],.0026*(.3+.7*dev.bladeLength),.7);
   }
   reset(){
+    this.focus={id:null,rate:1,response:0};
+    for(const {mesh} of this.shells)mesh.userData.attention.value=0;
     disposeChildren(this.foliage);this.leaves=[];this.lastGeom=-1;this.lastShapeTime=-1;this.trailPoints=[];
     this.trail.geometry.dispose();this.trail.geometry=new THREE.BufferGeometry();
     this.sim.organs.forEach(o=>this.createOrgan(o));this.updateGeometry();
@@ -165,7 +170,18 @@ export class PeaScene{
     });
     this.lastShapeTime=s.time;
   }
+  setFocus(feedback){this.focus=feedback;}
   render(now,active=false){
+    const dt=this.lastRender===null?0:Math.max(0,Math.min(.1,now-this.lastRender));this.lastRender=now;
+    if(active)this.focusClock+=dt;
+    for(const {id,mesh} of this.shells){
+      const u=mesh.userData,selected=id===this.focus.id;
+      u.attention.value+=((selected?1:0)-u.attention.value)*(1-Math.exp(-dt/.32));
+      u.clock.value=this.focusClock;
+      u.grains.visible=u.attention.value>.005;
+      u.grains.material.uniforms.height.value=this.sim.head.y+.25;
+      u.grains.material.uniforms.response.value=this.focus.response;
+    }
     this.frameCamera();
     // All botanical motion uses simulation time; pause freezes the organism.
     // Persistent buffers remove the old 10 Hz destroy/rebuild animation.

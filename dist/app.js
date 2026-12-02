@@ -1,5 +1,6 @@
-import {PeaSimulation, bodyPoseFromLandmarks} from './simulation.js?v=spatial-orbit-1';
-import {PeaScene} from './scene.js?v=spatial-orbit-1';
+import {PeaSimulation, bodyPoseFromLandmarks} from './simulation.js?v=affordance-1';
+import {PeaScene} from './scene.js?v=affordance-1';
+import {ShoulderRhythm,SupportFocus} from './affordance.js?v=affordance-1';
 
 const video = document.getElementById('video');
 const overlay = document.getElementById('poseOverlay');
@@ -13,6 +14,7 @@ const hint = document.getElementById('hint');
 const framing = 'Keep your shoulders and hips in view.';
 
 const sim = new PeaSimulation();
+const shoulders = new ShoulderRhythm(), focus = new SupportFocus();
 for (let i = 0; i < 1680; i++) {
   sim.setDirection(sim.time < 17 ? -.68 : .68);
   sim.step(.05);
@@ -34,6 +36,7 @@ function showHint(message, error = false) {
 function beginGrowth() {
   if (!started) {
     sim.reset();
+    focus.reset();shoulders.reset();
     world.reset();
     started = true;
   }
@@ -100,6 +103,7 @@ function showCamera(live) {
 function closeCamera(message) {
   const old = session;
   session = null;
+  shoulders.reset();
   old?.stream?.getTracks().forEach(track => track.stop());
   video.pause();
   video.srcObject = null;
@@ -190,15 +194,16 @@ function infer(now) {
   current.lastVideoTime = video.currentTime;
   current.lastInference = now;
   try {
-    const {landmarks} = current.detector.detectForVideo(video, now);
+    const {landmarks,worldLandmarks} = current.detector.detectForVideo(video, now);
     const body = bodyPoseFromLandmarks(landmarks?.[0], video.videoWidth / video.videoHeight);
     drawPose(landmarks?.[0], body);
     if (body) {
       sim.setDirection(body.direction);
       current.lastSeen = now;
       current.tracking = true;
-      showHint('Lean left or right. The pea explores in 3D.');
-    }
+      shoulders.update(worldLandmarks?.[0],now/1000);
+      showHint(shoulders.ready?'Lean to guide. Gently alternate shoulders forward to encourage growth.':'Stand comfortably still for a moment, then lean to guide.');
+    } else shoulders.update(null,now/1000);
   } catch {
     closeCamera('Tracking interrupted. Enable the camera to retry.');
   }
@@ -217,6 +222,7 @@ window.addEventListener('keydown', event => {
     showHint('Left / right to guide. The pea explores in 3D.');
   } else if (started && event.key.toLowerCase() === 'r') {
     sim.reset();
+    focus.reset();shoulders.reset();
     world.reset();
     manualDegrees = 0;
   } else if (started && event.code === 'Space' && event.target !== button) {
@@ -231,7 +237,9 @@ function frame(now) {
   const visible = !document.hidden;
   if (visible) infer(now);
   const active = visible && !paused && (manual || session?.tracking === true);
-  if (active) sim.step(dt);
+  const feedback=focus.update(sim,dt,session?.tracking?shoulders.value(now/1000):0,active);
+  world.setFocus(feedback);
+  if (active) sim.step(dt,feedback.rate);
   world.render(now / 1000, active);
   requestAnimationFrame(frame);
 }

@@ -155,14 +155,16 @@ export class PeaSimulation{
   }
  }
  step(dt,speed=1){
-  const duration=clamp(dt,0,.06)*clamp(speed,.5,2);if(!duration)return;
+  const duration=clamp(dt,0,.06),rate=clamp(speed,.5,2);if(!duration)return;
   // Fast spatial sweeps must not skip through a narrow shell between frames.
-  const count=Math.ceil(duration*120);
-  for(let i=0;i<count;i++)this.advance(duration/count);
+  const count=Math.ceil(duration*Math.max(1,rate)*120);
+  for(let i=0;i<count;i++)this.advance(duration/count,rate);
  }
- advance(dt){
-  this.time+=dt;
-  const maxTurn=CONFIG.turnRate*dt;
+ advance(realDt,tempo=1){
+  // Exploration/development is an accelerated exhibition clock. Steering and
+  // contact winding use elapsed active time, independent of shoulder boosts.
+  const dt=realDt*tempo;this.time+=dt;
+  const maxTurn=CONFIG.turnRate*realDt;
   this.angle+=clamp(this.targetAngle-this.angle,-maxTurn,maxTurn);
   let wrapLoad=0;
   for(const organ of this.organs){
@@ -200,7 +202,8 @@ export class PeaSimulation{
    if(this.travel>=this.nextNode){const id=this.organs.length;this.organs.push({id,at:this.travel,born:this.time,side:id%2?1:-1,...organTraits(id)});this.nextNode+=.52+variation(id,6)*.38;}
   }
   for(const o of this.organs){const c=o.contact;if(!c||c.progress>=1)continue;
-   c.progress=clamp((this.time-c.born)/CONFIG.wrapDuration,0,1);this.wrapProgress=c.progress;
+   c.elapsed=(c.elapsed??c.progress*CONFIG.wrapDuration)+realDt;
+   c.progress=clamp(c.elapsed/CONFIG.wrapDuration,0,1);this.wrapProgress=c.progress;
    if(c.progress===1)this.connections.push(structuredClone(c));
   }
   this.phase=this.organs.some(o=>o.contact&&o.contact.progress<1)?'wrapping':this.connections.length?'attached':'exploring';

@@ -24,22 +24,64 @@ export function shellMesh(s) {
   geo.setAttribute('position',attribute(positions,3));geo.setAttribute('bary',attribute(bary,3));
   geo.setAttribute('tone',attribute(tones,1));geo.setAttribute('stroke',attribute(strokes,1));
   const group=new THREE.Group();
+  const attention={value:0},clock={value:0};
   for(const back of [true,false]){
     const mat=new THREE.ShaderMaterial({side:back?THREE.BackSide:THREE.FrontSide,transparent:true,depthWrite:false,
-      uniforms:{rear:{value:back?1:0}},
+      uniforms:{rear:{value:back?1:0},attention,clock},
       vertexShader:`attribute vec3 bary; attribute float tone,stroke; varying vec3 b,local;
       varying vec2 shade; void main(){b=bary;local=position;shade=vec2(tone,stroke);
       gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-      fragmentShader:`varying vec3 b,local;varying vec2 shade;uniform float rear;
+      fragmentShader:`varying vec3 b,local;varying vec2 shade;uniform float rear,attention,clock;
       void main(){vec3 d=max(fwidth(b),vec3(.0001));
       vec3 edge=smoothstep(d*.08,d*.90,b);float e=1.-min(edge.x,min(edge.y,edge.z));
       float paper=fract(sin(dot(floor(local*225.),vec3(19.13,37.91,71.3)))*4375.);
       float ink=mix(shade.x+paper*.017,shade.y,e)*mix(1.,.65,rear);
+      // Keep the original dark faces; only the existing triangular ink wakes.
+      float breath=.92+.08*sin(local.y*.8-clock*.55);
+      ink+=e*attention*(.27+.08*shade.y)*breath*mix(1.,.48,rear);
       gl_FragColor=vec4(vec3(ink),mix(.76,.38,rear)+e*.15);}`
     });
     const skin=new THREE.Mesh(geo,mat);skin.renderOrder=back?1:2;group.add(skin);
   }
+  group.userData.attention=attention;group.userData.clock=clock;
+  const grains=shellGrains(s,attention,clock);group.add(grains);
+  group.userData.grains=grains;
   return group;
+}
+
+// The soil's same soft, subpixel grey grains, tethered to real triangle edges.
+// No additive blending, glow pass, streaks, or new surface ornament.
+function shellGrains(s,attention,clock){
+ const random=seeded(711+s.id.charCodeAt(2)),edges=[],seen=new Set();
+ for(let i=0;i<s.indices.length;i+=3)for(let j=0;j<3;j++){
+  const a=s.indices[i+j],b=s.indices[i+(j+1)%3],key=[Math.min(a,b),Math.max(a,b)].join(':');
+  if(!seen.has(key)){seen.add(key);edges.push([s.vertices[a],s.vertices[b]]);}
+ }
+ const pos=[],ends=[],seeds=[],sizes=[],colors=[];
+ for(let i=0;i<280;i++){
+  const [a,b]=edges[Math.floor(random()*edges.length)];
+  pos.push(a.x,a.y,a.z);ends.push(b.x,b.y,b.z);seeds.push(random());
+  sizes.push(.008+.012*random()**2);const c=grey(.38+.34*random());colors.push(c.r,c.g,c.b);
+ }
+ const geo=new THREE.BufferGeometry();
+ geo.setAttribute('position',attribute(pos,3));geo.setAttribute('end',attribute(ends,3));
+ geo.setAttribute('seed',attribute(seeds,1));geo.setAttribute('grainSize',attribute(sizes,1));geo.setAttribute('color',attribute(colors,3));
+ const mat=new THREE.ShaderMaterial({transparent:true,depthWrite:false,vertexColors:true,
+  uniforms:{attention,clock,pixelScale:{value:900},height:{value:3},response:{value:0}},
+  vertexShader:`attribute vec3 end;attribute float seed,grainSize;
+  uniform float clock,attention,pixelScale,height,response;varying vec3 ink;varying float coverage;
+  void main(){float t=fract(seed+clock*(.045+.035*response));vec3 q=mix(position,end,t);
+   vec4 p=modelViewMatrix*vec4(q,1.);gl_Position=projectionMatrix*p;
+   float d=grainSize*pixelScale*projectionMatrix[1][1]/max(.1,-p.z);
+   gl_PointSize=clamp(d,1.,2.6);ink=color;
+   float band=1.-smoothstep(.45,2.1,abs(q.y-height));
+   coverage=clamp(d,.31,1.)*attention*band*sin(t*3.14159);}`,
+  fragmentShader:`varying vec3 ink;varying float coverage;void main(){float r=length(gl_PointCoord-.5);
+   gl_FragColor=vec4(ink,coverage*(1.-smoothstep(.28,.51,r)));
+   #include <colorspace_fragment>
+  }`
+ });
+ const points=new THREE.Points(geo,mat);points.frustumCulled=false;points.renderOrder=3;return points;
 }
 
 const boundary=a=>1+.044*Math.sin(3*a+.6)+.038*Math.cos(5*a-.2)+.023*Math.sin(8*a);
