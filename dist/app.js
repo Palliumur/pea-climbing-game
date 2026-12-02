@@ -1,6 +1,6 @@
 import {PeaSimulation, bodyPoseFromLandmarks} from './simulation.js?v=affordance-1';
 import {PeaScene} from './scene.js?v=affordance-1';
-import {ShoulderRhythm,SupportFocus} from './affordance.js?v=shoulder-response-2';
+import {ShoulderRhythm,SupportFocus} from './affordance.js?v=shoulder-window-3';
 
 const video = document.getElementById('video');
 const overlay = document.getElementById('poseOverlay');
@@ -29,7 +29,7 @@ let previousFrame = 0;
 let errorTimer;
 let diagnostics=null;
 if(new URLSearchParams(location.search).get('diagnostics')==='shoulders'){
-  import('./diagnostics.js?v=shoulder-response-2').then(({createDiagnostics})=>{diagnostics=createDiagnostics();});
+  import('./diagnostics.js?v=shoulder-window-3').then(({createDiagnostics})=>{diagnostics=createDiagnostics();});
 }
 
 function showHint(message, error = false) {
@@ -194,7 +194,7 @@ function infer(now) {
     }
     return;
   }
-  if (now - current.lastInference < 65) return;
+  if (now - current.lastInference < 30) return;
   current.lastVideoTime = video.currentTime;
   current.lastInference = now;
   try {

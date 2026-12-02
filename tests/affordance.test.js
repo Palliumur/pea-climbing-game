@@ -36,12 +36,11 @@ test('a held twist, small tracking jitter, and whole body translation cannot acc
  const r=new ShoulderRhythm();for(let i=0;i<180;i++)r.update(points(0,Math.sin(i/5)),i/15);
  assert.equal(r.value(12),0);
 });
-test('excessive shaking is rejected and a stopped or lost gesture expires',()=>{
- const excessive=gesture(t=>.3*Math.sin(t*Math.PI*6));assert.equal(excessive.value(12),0);
- assert.ok(excessive.snapshot(12).cadence>2.65,'diagnostics retain the reason for rejection');
+test('fast coherent motion saturates rather than being rejected, and stopped motion expires',()=>{
+ const fast=gesture(t=>.3*Math.sin(t*Math.PI*6));assert.ok(fast.value(12)>.85);assert.ok(fast.value(12)<=1);
  const r=gesture(t=>.4*Math.sin(t*Math.PI*1.4));assert.ok(r.value(12)>.45);
+ for(let i=180;i<=270;i++)r.update(points(0),i/15);
  assert.ok(r.value(18)<.01);assert.equal(r.snapshot(18).status,'ready');
- r.update(null,13);assert.equal(r.value(13),0);
 });
 test('lateral direction focuses a reachable support without choosing its diameter',()=>{
  const s=new PeaSimulation(),f=new SupportFocus();s.setDirection(1);
@@ -87,10 +86,11 @@ test('a highlighted target accepts effort before entering its near-distance pref
  for(let i=0;i<80;i++)out=noTarget.update(sim,.05,1);
  assert.equal(out.id,null);near(out.rate,1);
 });
-test('invalid coordinates report a signal failure and cancel stale acceleration',()=>{
+test('brief missing coordinates have a grace period, sustained loss cancels stale acceleration',()=>{
  const r=gesture(t=>.3*Math.sin(t*Math.PI*3.2));assert.ok(r.value(12)>.6);
  const invalid=points(0);invalid[11].y=NaN;r.update(invalid,12);
- assert.equal(r.value(12),0);assert.equal(r.snapshot(12).status,'low-confidence');
+ assert.ok(r.value(12)>.6);r.update(invalid,12.7);
+ assert.ok(r.value(12.7)<.03);assert.equal(r.snapshot(12.7).status,'low-confidence');
 });
 test('visual focus and effort evaluation never move the organism or create contacts',()=>{
  const s=new PeaSimulation(),f=new SupportFocus(),before=JSON.stringify(s);s.setDirection(1);

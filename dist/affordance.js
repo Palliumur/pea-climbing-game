@@ -13,74 +13,121 @@ export function shoulderBonus(profile,effort){
  return profile.maxBonus*clamp((effort-profile.threshold)/(1-profile.threshold));
 }
 
-// Alternating shoulder depth, measured relative to a robust initial reference.
-// This channel never supplies depth steering. Times are monotonic seconds.
+// Shoulder motion is a windowed activity signal, not a metronome test.
+// No fast-period cutoff: reliable movement saturates at the effort ceiling.
+const median=values=>{const a=values.slice().sort((a,b)=>a-b);return a.length?a[Math.floor(a.length/2)]:0;};
+const ease=(a,b,x)=>{const t=clamp((x-a)/(b-a));return t*t*(3-2*t);};
+function periodicity(samples,period){
+ let best=0;
+ for(const factor of [.85,.925,1,1.075,1.15]){
+  const lag=period*factor,pairs=[];let j=0;
+  for(const p of samples){
+   const at=p.t-lag;if(at<samples[0].t)continue;
+   while(j+1<samples.length&&samples[j+1].t<at)j++;
+   const a=samples[j],b=samples[j+1];if(!b||b.t-a.t>.24)continue;
+   pairs.push([p.v,mix(a.v,b.v,(at-a.t)/(b.t-a.t))]);
+  }
+  if(pairs.length<5||samples.at(-1).t-samples[0].t-lag<.25)continue;
+  const ax=pairs.reduce((s,p)=>s+p[0],0)/pairs.length,ay=pairs.reduce((s,p)=>s+p[1],0)/pairs.length;
+  let xx=0,yy=0,xy=0;
+  for(const [x,y] of pairs){xx+=(x-ax)**2;yy+=(y-ay)**2;xy+=(x-ax)*(y-ay);}
+  if(xx>1e-6&&yy>1e-6)best=Math.max(best,xy/Math.sqrt(xx*yy));
+ }
+ return clamp(best);
+}
 export class ShoulderRhythm{
  constructor(){this.reset();}
- reset(){this.neutral=null;this.samples=[];this.lastTime=null;this.filtered=0;
-  this.lastRaw=null;this.side=0;this.crossed=null;this.peak=0;
-  this.halves=[];this.effort=0;this.lastCycle=-Infinity;this.ready=false;
-  this.status='initializing';this.cadence=0;this.amplitude=0;}
- value(now){return this.effort*Math.exp(-Math.max(0,now-this.lastCycle-.6)/1.1);}
- snapshot(now){return {ready:this.ready,status:this.value(now)>.02?'recognized':this.status==='recognized'?'ready':this.status,
-  effort:this.value(now),cadence:now-(this.crossed??-Infinity)<2?this.cadence:0,amplitude:this.amplitude};}
+ reset(){
+  this.neutral=null;this.initial=[];this.history=[];this.rawWindow=[];this.turns=[];
+  this.lastTime=null;this.lastMotion=-Infinity;this.lastSeen=-Infinity;this.lastEvent=-Infinity;
+  this.filtered=null;this.extreme=0;this.direction=0;this.hysteresis=.055;
+  this.effort=0;this.ready=false;this.cadence=0;this.amplitude=0;this.coherence=0;
+  this.sampleRate=0;this.status='initializing';
+ }
+ value(now){const grace=clamp(.8/Math.max(.5,this.cadence),.35,1.1);
+  return this.effort*Math.exp(-Math.max(0,now-this.lastMotion-grace)/.45)*
+  Math.exp(-Math.max(0,now-this.lastSeen-.18)/.18);}
+ snapshot(now){
+  const effort=this.value(now),recent=now-this.lastEvent<1.5;
+  return {ready:this.ready,status:now-this.lastSeen>.18?'low-confidence':effort>.025?'recognized':
+   this.ready?'ready':this.status,effort,cadence:recent?this.cadence:0,
+   amplitude:recent?this.amplitude:0,coherence:this.coherence,sampleRate:this.sampleRate};
+ }
  update(points,now){
   const a=points?.[11],b=points?.[12];
-  const valid=a&&b&&[a.x,a.y,a.z,b.x,b.y,b.z].every(Number.isFinite)&&
-   Math.min(a.visibility??1,b.visibility??1)>=.55;
-  if(!valid){this.effort=0;
-   if(this.lastTime!==null&&now-this.lastTime>.25){this.halves=[];this.side=0;this.crossed=null;}
-   if(this.lastTime!==null&&now-this.lastTime>.5)this.reset();this.status='low-confidence';return 0;}
+  if(!a||!b||![a.x,a.y,a.z,b.x,b.y,b.z].every(Number.isFinite)||
+   Math.min(a.visibility??1,b.visibility??1)<.55){
+   this.status='low-confidence';return this.value(now);
+  }
   const width=Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z);
   if(width<.18||width>.85)return this.update(null,now);
+  if(this.lastTime!==null&&now<=this.lastTime)return this.value(this.lastTime);
+  // Reacquisition must not undo the decay that occurred while points were
+  // missing. Fresh movement can rebuild the response; a fresh frame cannot.
+  if(this.lastTime!==null&&now-this.lastTime>.18){
+   this.effort=this.value(now);this.turns=[];this.history=[];this.rawWindow=[];
+   this.direction=0;this.extreme=this.filtered??0;this.coherence=0;this.cadence=0;
+  }
+  if(this.lastTime!==null&&now-this.lastTime>.7)this.reset();
+  const dt=this.lastTime===null?1/30:now-this.lastTime;
+  this.lastTime=now;this.lastSeen=now;
+  this.sampleRate=this.sampleRate?mix(this.sampleRate,1/dt,1-Math.exp(-dt/.8)):1/dt;
   const raw=Math.atan2(b.z-a.z,Math.abs(b.x-a.x));
-  if(this.lastTime!==null&&(now<=this.lastTime||now-this.lastTime>.5))this.reset();
-  const dt=this.lastTime===null?1/15:now-this.lastTime;
-  this.lastTime=now;
+  this.rawWindow.push(raw);if(this.rawWindow.length>3)this.rawWindow.shift();
+  let clean=raw;
+  if(this.rawWindow.length===3){
+   const [a,b,c]=this.rawWindow;
+   // An isolated large spike returns to its previous neighbourhood. A plain
+   // three-frame median would erase genuine fast waves at four samples/cycle.
+   clean=Math.abs(a-c)<.12&&Math.abs(b-(a+c)/2)>.55?(a+c)/2:b;
+  }
   if(this.neutral===null){
-   this.status='initializing';
-   this.samples.push({now,raw});this.samples=this.samples.filter(p=>now-p.now<=1.5);
-   const values=this.samples.map(p=>p.raw).sort((a,b)=>a-b);
-   // A robust midpoint also initializes while someone is already alternating
-   // their shoulders; the old stillness-only gate could stay closed forever.
-   if(this.samples.length>=12&&now-this.samples[0].now>=1.0){
-    this.neutral=(values[Math.floor(values.length*.1)]+values[Math.floor(values.length*.9)])/2;
-    this.ready=true;this.lastRaw=raw;this.status='ready';
+   this.initial.push({t:now,v:raw});
+   if(this.initial.length>=10&&now-this.initial[0].t>=.7){
+    const sorted=this.initial.map(p=>p.v).sort((a,b)=>a-b);
+    this.neutral=(sorted[Math.floor(sorted.length*.1)]+sorted[Math.floor(sorted.length*.9)])/2;
+    if(sorted.at(-1)-sorted[0]<.14){
+     const noise=median(this.initial.slice(1).map((p,i)=>Math.abs(p.v-this.initial[i].v)));
+     this.hysteresis=clamp(noise*3,.055,.085);
+    }
+    this.filtered=clean-this.neutral;this.extreme=this.filtered;
+    this.ready=true;this.status='ready';
    }
    return 0;
   }
-  // Reject implausible single-frame jumps, not ordinary fast rotations.
-  if(this.lastRaw!==null&&Math.abs(raw-this.lastRaw)>.55+dt*1.5){
-   this.side=0;this.crossed=null;this.halves=[];this.effort=0;this.lastRaw=raw;
-   this.status='tracking-jump';return 0;
+  // The impulse filter removes isolated landmark spikes. Extrema require a meaningful
+  // return excursion; crossing a fixed neutral line is no longer necessary.
+  this.filtered+=(clean-this.neutral-this.filtered)*(1-Math.exp(-dt/.035));
+  const v=this.filtered;
+  this.history.push({t:now,v});this.history=this.history.filter(p=>now-p.t<=3.5);
+  let turn=null;
+  if(!this.direction){
+   if(Math.abs(v-this.extreme)>this.hysteresis){this.direction=Math.sign(v-this.extreme);this.extreme=v;}
+  }else if(this.direction>0){
+   if(v>this.extreme)this.extreme=v;
+   else if(this.extreme-v>=this.hysteresis){turn=this.extreme;this.direction=-1;this.extreme=v;}
+  }else{
+   if(v<this.extreme)this.extreme=v;
+   else if(v-this.extreme>=this.hysteresis){turn=this.extreme;this.direction=1;this.extreme=v;}
   }
-  this.lastRaw=raw;
-  this.filtered+=(raw-this.neutral-this.filtered)*(1-Math.exp(-dt/.045));
-  this.peak=Math.max(this.peak,Math.abs(this.filtered));
-  const side=this.filtered>.045?1:this.filtered<-.045?-1:0;
-  if(side&&side!==this.side){
-   if(this.side&&this.crossed!==null){
-    const duration=now-this.crossed;
-    if(duration>=.12&&duration<=1.65){
-     this.halves.push({duration,peak:this.peak});this.halves=this.halves.slice(-3);
-     if(this.halves.length===3){
-      const durations=this.halves.map(h=>h.duration),mean=durations.reduce((a,b)=>a+b)/3;
-      const cadence=1/(2*mean);
-      this.cadence=cadence;
-      if(cadence>=.32&&cadence<=2.65){
-       const amplitude=clamp((Math.min(...this.halves.map(h=>h.peak))-.045)/.20);
-       // At 15 fps, fast half-periods naturally span two or three frames.
-       // Subtract one frame of timing quantization before judging rhythm.
-       const variation=Math.max(...durations)-Math.min(...durations);
-       const regularity=clamp(1-Math.max(0,variation-1/15)/mean);
-       const drive=.55+.45*clamp((cadence-.4)/1.6);
-       this.amplitude=amplitude;this.effort=amplitude*regularity*drive;this.lastCycle=now;
-       this.status=this.effort>.02?'recognized':'small-motion';
-      }else {this.effort=0;this.status='outside-rhythm-range';}
-     }
-    }else {this.halves=[];this.effort=0;this.status='outside-rhythm-range';}
+  this.turns=this.turns.filter(p=>now-p.t<3.5);
+  if(turn!==null){
+   this.turns.push({t:now,v:turn});this.turns=this.turns.slice(-4);this.lastEvent=now;
+   if(this.turns.length>=3){
+    const intervals=this.turns.slice(1).map((p,i)=>p.t-this.turns[i].t);
+    const halfPeriod=median(intervals);
+    this.cadence=1/(2*halfPeriod);
+    const excursions=this.turns.slice(1).map((p,i)=>Math.abs(p.v-this.turns[i].v)/2);
+    this.amplitude=clamp((median(excursions)-.035)/.19);
+    this.coherence=periodicity(this.history,halfPeriod*2);
+    const drive=.55+.45*clamp((this.cadence-.4)/1.6);
+    const quality=ease(.35,.70,this.coherence);
+    const target=this.amplitude*drive*quality;
+    // Bad timing never deletes a valid response; confidence falls smoothly.
+    const current=this.value(now);
+    this.effort=mix(current,target,target>current?.68:.20);
+    this.lastMotion=now;this.status=this.effort>.025?'recognized':'ready';
    }
-   this.side=side;this.crossed=now;this.peak=Math.abs(this.filtered);
   }
   return this.value(now);
  }

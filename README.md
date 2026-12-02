@@ -64,10 +64,10 @@
 
 ## 检查
 
-运行 `npm test`。59 项测试覆盖左右姿态映射、转向缓动、三维自主轨迹、成熟器官稳定、无远距离吸引、真实空间接触、五根支撑物的左右输入路线、远端长度预算、固定连接与重置。缠绕回归以 60 fps 检查六根网壳的原始折角样本及新空间运动产生的接触。`tests/visual/spatial-study.html` 提供前视、侧视和斜视的空间运动检查；`tests/visual/wrap-study.html` 提供缠绕进度检查。
+运行 `npm test`。67 项测试覆盖左右姿态映射、转向缓动、三维自主轨迹、成熟器官稳定、无远距离吸引、真实空间接触、五根支撑物的左右输入路线、远端长度预算、固定连接与重置。缠绕回归以 60 fps 检查六根网壳的原始折角样本及新空间运动产生的接触。`tests/visual/spatial-study.html` 提供前视、侧视和斜视的空间运动检查；`tests/visual/wrap-study.html` 提供缠绕进度检查。
 
 后续已确定采用胸前 IMU 读取身体左右及前后倾斜，交互方案记录于 [INTERACTION_PLAN.md](INTERACTION_PLAN.md)。
 
 原版生长研究与纹理来源记录分别保存在 [GROWTH_RESEARCH.md](GROWTH_RESEARCH.md) 和 [TEXTURE_PROVENANCE.md](TEXTURE_PROVENANCE.md)。新版页面使用程序生成的印刷纹理。
 
-动作排查可打开在线地址并加上 `?diagnostics=shoulders`。该面板只在此模式显示，提供身体／肩部识别、当前目标和实际加速，无录制或上传。摄像头下方保留原来的左右引导提示，扭肩文案待后续确定。
+动作排查可打开在线地址并加上 `?diagnostics=shoulders`。该面板只在此模式显示，提供身体／肩部识别、实际采样速度、当前目标和实际加速，无录制或上传。摄像头下方保留原来的左右引导提示，扭肩文案待后续确定。
