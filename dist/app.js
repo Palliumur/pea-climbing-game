@@ -1,6 +1,6 @@
-import {PeaSimulation, bodyPoseFromLandmarks} from './simulation.js?v=affordance-1';
+import {PeaSimulation, bodyPoseFromLandmarks} from './simulation.js?v=shoulder-shrug-4';
 import {PeaScene} from './scene.js?v=affordance-1';
-import {ShoulderRhythm,SupportFocus} from './affordance.js?v=shoulder-window-3';
+import {ShoulderRhythm,SupportFocus,BASE_TEMPO} from './affordance.js?v=shoulder-shrug-4';
 
 const video = document.getElementById('video');
 const overlay = document.getElementById('poseOverlay');
@@ -29,7 +29,7 @@ let previousFrame = 0;
 let errorTimer;
 let diagnostics=null;
 if(new URLSearchParams(location.search).get('diagnostics')==='shoulders'){
-  import('./diagnostics.js?v=shoulder-window-3').then(({createDiagnostics})=>{diagnostics=createDiagnostics();});
+  import('./diagnostics.js?v=shoulder-shrug-4').then(({createDiagnostics})=>{diagnostics=createDiagnostics();});
 }
 
 function showHint(message, error = false) {
@@ -198,14 +198,14 @@ function infer(now) {
   current.lastVideoTime = video.currentTime;
   current.lastInference = now;
   try {
-    const {landmarks,worldLandmarks} = current.detector.detectForVideo(video, now);
+    const {landmarks} = current.detector.detectForVideo(video, now);
     const body = bodyPoseFromLandmarks(landmarks?.[0], video.videoWidth / video.videoHeight);
     drawPose(landmarks?.[0], body);
     if (body) {
       sim.setDirection(body.direction);
       current.lastSeen = now;
       current.tracking = true;
-      shoulders.update(worldLandmarks?.[0],now/1000);
+      shoulders.update(landmarks?.[0],now/1000,video.videoWidth/video.videoHeight);
       showHint('Lean left or right. The pea explores in 3D.');
     } else shoulders.update(null,now/1000);
   } catch {
@@ -242,10 +242,11 @@ function frame(now) {
   if (visible) infer(now);
   const active = visible && !paused && (manual || session?.tracking === true);
   const feedback=focus.update(sim,dt,session?.tracking?shoulders.value(now/1000):0,active);
+  feedback.tempo=BASE_TEMPO*feedback.rate;
   diagnostics?.update({now:now/1000,shoulders:shoulders.snapshot(now/1000),feedback,
     tracking:session?.tracking===true,paused,phase:sim.phase});
   world.setFocus(feedback);
-  if (active) sim.step(dt,feedback.rate);
+  if (active) sim.step(dt,feedback.tempo);
   world.render(now / 1000, active);
   requestAnimationFrame(frame);
 }

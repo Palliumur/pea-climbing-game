@@ -1,13 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {ShoulderRhythm,SupportFocus,supportProfile,shoulderBonus,THICK_RATIO} from '../dist/affordance.js';
+import {ShoulderRhythm,SupportFocus,supportProfile,shoulderBonus,THICK_RATIO,BASE_TEMPO} from '../dist/affordance.js';
 import {SUPPORTS} from '../dist/supports.js';
 import {PeaSimulation,CONFIG} from '../dist/simulation.js';
 import {coiledPath,distance} from '../dist/growth.js';
 const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-8,`${a} ≠ ${b}`);
-const points=(yaw,offset=0)=>{
- const a=[];a[11]={x:-.2+offset,y:0,z:-.2*Math.tan(yaw)+offset,visibility:1};
- a[12]={x:.2+offset,y:0,z:.2*Math.tan(yaw)+offset,visibility:1};return a;
+const points=(lift,offset=0)=>{
+ const a=[];a[11]={x:.35+offset,y:.35-.15*lift,visibility:1};
+ a[12]={x:.65+offset,y:.35+.15*lift,visibility:1};
+ a[23]={x:.42+offset,y:.7,visibility:1};a[24]={x:.58+offset,y:.7,visibility:1};return a;
 };
 function gesture(signal){const r=new ShoulderRhythm();for(let i=0;i<180;i++){const t=i/15;r.update(points(t<2?0:signal(t-2)),t);}return r;}
 
@@ -31,9 +32,9 @@ test('initialization completes even when someone is already alternating their sh
  assert.equal(r.ready,true);
  const rhythmic=gesture(t=>.3*Math.sin(t*Math.PI*1.4));assert.ok(rhythmic.ready);assert.ok(rhythmic.value(12)>.45);
 });
-test('a held twist, small tracking jitter, and whole body translation cannot accelerate',()=>{
+test('a held raised shoulder, small tracking jitter, and whole body translation cannot accelerate',()=>{
  for(const signal of [()=>.3,t=>.02*Math.sin(t*31)])assert.equal(gesture(signal).value(12),0);
- const r=new ShoulderRhythm();for(let i=0;i<180;i++)r.update(points(0,Math.sin(i/5)),i/15);
+ const r=new ShoulderRhythm();for(let i=0;i<180;i++)r.update(points(0,.06*Math.sin(i/5)),i/15);
  assert.equal(r.value(12),0);
 });
 test('fast coherent motion saturates rather than being rejected, and stopped motion expires',()=>{
@@ -72,7 +73,7 @@ test('normal fast alternating shoulders at 1.6–2.5 Hz sustain a measurable dri
  const slow=gesture(t=>.22*Math.sin(t*Math.PI*1.4)),fast=gesture(t=>.22*Math.sin(t*Math.PI*4));
  assert.ok(fast.value(12)>slow.value(12)+.15,'faster valid alternation increases drive');
 });
-test('motion may begin before calibration, with a nonzero natural shoulder angle',()=>{
+test('motion may begin before calibration, with a resting shoulder-height difference',()=>{
  const r=new ShoulderRhythm();
  for(let i=0;i<180;i++)r.update(points(.18+.24*Math.sin(i/15*Math.PI*3.2)),i/15);
  assert.ok(r.ready);assert.ok(r.value(12)>.6);
@@ -103,7 +104,7 @@ for(const id of ['S01','S02','S04','S05','S06'])test(id+' remains physically rea
  const side=Math.sign(shell.x+.88),offset=id==='S06'?0:.45;let organ;
  for(let i=0;i<7500;i++){
   sim.setDirection((shell.x-sim.head.x-side*offset)*1.8);
-  const feedback=focus.update(sim,.04,.6);sim.step(.04,feedback.rate);
+  const feedback=focus.update(sim,.04,.6);sim.step(.04,BASE_TEMPO*feedback.rate);
   organ=sim.organs.find(o=>o.contact?.supportId===id);
   if(organ?.contact.progress===1)break;
  }

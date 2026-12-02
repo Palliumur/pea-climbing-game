@@ -4,6 +4,7 @@ import {shellGap} from './supports.js?v=affordance-1';
 const clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v));
 const mix=(a,b,t)=>a+(b-a)*t;
 export const THICK_RATIO=1.09/1.88;
+export const BASE_TEMPO=.75;
 export function supportProfile(support){
  const diameter=2*support.radius,t=clamp((diameter-.30)/.48);
  return {diameter,preference:mix(1,THICK_RATIO,t),
@@ -13,7 +14,32 @@ export function shoulderBonus(profile,effort){
  return profile.maxBonus*clamp((effort-profile.threshold)/(1-profile.threshold));
 }
 
-// Shoulder motion is a windowed activity signal, not a metronome test.
+// Image-plane shoulder height relative to the upper body's own up direction.
+// A visible head supplies the reference: lateral trunk shifts then move the
+// head and shoulders together instead of becoming a false shrug. The torso
+// axis is a fallback when the head is out of frame. No z is read.
+// Pixel aspect correction and shoulder-width normalization remove dependence
+// on video shape, camera distance, and whole-body translation. No z is read.
+export function shoulderLiftFromLandmarks(points,aspect=1){
+ const ids=[11,12,23,24];
+ if(!Number.isFinite(aspect)||aspect<=0||ids.some(i=>{
+  const p=points?.[i];return !p||![p.x,p.y].every(Number.isFinite)||
+   (p.visibility??1)<.55||p.x<0||p.x>1||p.y<0||p.y>1;
+ }))return null;
+ const [l,r,lh,rh]=ids.map(i=>({x:points[i].x*aspect,y:points[i].y}));
+ const sx=(l.x+r.x)/2,sy=(l.y+r.y)/2,hx=(lh.x+rh.x)/2,hy=(lh.y+rh.y)/2;
+ const torsoLength=Math.hypot(sx-hx,sy-hy),width=Math.hypot(l.x-r.x,l.y-r.y);
+ if(torsoLength<.07||width<.04)return null;
+ let ux=sx-hx,uy=sy-hy;
+ const ears=[points[7],points[8]];
+ if(ears.every(p=>p&&[p.x,p.y].every(Number.isFinite)&&(p.visibility??1)>=.55&&p.x>=0&&p.x<=1&&p.y>=0&&p.y<=1)){
+  const dx=(ears[0].x+ears[1].x)*aspect/2-sx,dy=(ears[0].y+ears[1].y)/2-sy;
+  if(Math.hypot(dx,dy)>.04){ux=dx;uy=dy;}
+ }
+ return ((l.x-r.x)*ux+(l.y-r.y)*uy)/(Math.hypot(ux,uy)*width);
+}
+
+// Alternating shrugs are a windowed activity signal, not a metronome test.
 // No fast-period cutoff: reliable movement saturates at the effort ceiling.
 const median=values=>{const a=values.slice().sort((a,b)=>a-b);return a.length?a[Math.floor(a.length/2)]:0;};
 const ease=(a,b,x)=>{const t=clamp((x-a)/(b-a));return t*t*(3-2*t);};
@@ -53,14 +79,11 @@ export class ShoulderRhythm{
    this.ready?'ready':this.status,effort,cadence:recent?this.cadence:0,
    amplitude:recent?this.amplitude:0,coherence:this.coherence,sampleRate:this.sampleRate};
  }
- update(points,now){
-  const a=points?.[11],b=points?.[12];
-  if(!a||!b||![a.x,a.y,a.z,b.x,b.y,b.z].every(Number.isFinite)||
-   Math.min(a.visibility??1,b.visibility??1)<.55){
+ update(points,now,aspect=1){
+  const raw=shoulderLiftFromLandmarks(points,aspect);
+  if(raw===null){
    this.status='low-confidence';return this.value(now);
   }
-  const width=Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z);
-  if(width<.18||width>.85)return this.update(null,now);
   if(this.lastTime!==null&&now<=this.lastTime)return this.value(this.lastTime);
   // Reacquisition must not undo the decay that occurred while points were
   // missing. Fresh movement can rebuild the response; a fresh frame cannot.
@@ -72,7 +95,6 @@ export class ShoulderRhythm{
   const dt=this.lastTime===null?1/30:now-this.lastTime;
   this.lastTime=now;this.lastSeen=now;
   this.sampleRate=this.sampleRate?mix(this.sampleRate,1/dt,1-Math.exp(-dt/.8)):1/dt;
-  const raw=Math.atan2(b.z-a.z,Math.abs(b.x-a.x));
   this.rawWindow.push(raw);if(this.rawWindow.length>3)this.rawWindow.shift();
   let clean=raw;
   if(this.rawWindow.length===3){
@@ -122,7 +144,11 @@ export class ShoulderRhythm{
     this.coherence=periodicity(this.history,halfPeriod*2);
     const drive=.55+.45*clamp((this.cadence-.4)/1.6);
     const quality=ease(.35,.70,this.coherence);
-    const target=this.amplitude*drive*quality;
+    // Both shoulders must take the higher position. Repeatedly lifting just
+    // one shoulder produces peaks and troughs too, but is not alternation.
+    const levels=this.turns.map(p=>p.v+this.neutral);
+    const alternating=Math.min(...levels)<-.025&&Math.max(...levels)>.025;
+    const target=alternating?this.amplitude*drive*quality:0;
     // Bad timing never deletes a valid response; confidence falls smoothly.
     const current=this.value(now);
     this.effort=mix(current,target,target>current?.68:.20);

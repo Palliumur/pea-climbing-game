@@ -155,7 +155,7 @@ export class PeaSimulation{
   }
  }
  step(dt,speed=1){
-  const duration=clamp(dt,0,.06),rate=clamp(speed,.5,2);if(!duration)return;
+  const duration=clamp(dt,0,.06),rate=clamp(speed,.25,2);if(!duration)return;
   // Fast spatial sweeps must not skip through a narrow shell between frames.
   const count=Math.ceil(duration*Math.max(1,rate)*120);
   for(let i=0;i<count;i++)this.advance(duration/count,rate);

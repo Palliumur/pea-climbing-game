@@ -3,8 +3,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {ShoulderRhythm} from '../dist/affordance.js';
-function points(yaw){const a=[];a[11]={x:-.2,y:0,z:-.2*Math.tan(yaw),visibility:1};
- a[12]={x:.2,y:0,z:.2*Math.tan(yaw),visibility:1};return a;}
+function points(lift){const a=[];a[11]={x:.35,y:.35-.15*lift,visibility:1};
+ a[12]={x:.65,y:.35+.15*lift,visibility:1};
+ a[23]={x:.42,y:.7,visibility:1};a[24]={x:.58,y:.7,visibility:1};return a;}
 function random(seed){return ()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};}
 for(const fps of [10,15,30])test(`${fps} fps fast coherent motion remains usable without a period cutoff`,()=>{
  for(const hz of [2.5,3,4]){
@@ -17,7 +18,7 @@ for(const fps of [10,15,30])test(`${fps} fps fast coherent motion remains usable
   assert.ok(sum/n>.6,`${hz} Hz should not collapse to zero at ${fps} fps`);
  }
 });
-test('uneven frame times, depth noise, and short landmark losses do not repeatedly reset a real rhythm',()=>{
+test('uneven frame times, landmark noise, and short landmark losses do not repeatedly reset a real rhythm',()=>{
  const r=new ShoulderRhythm();let min=1;
  for(let i=0,t=0;t<14;i++){
   t+=i%8===0?.13:i%3===0?.06:.035;
@@ -26,7 +27,7 @@ test('uneven frame times, depth noise, and short landmark losses do not repeated
  }
  assert.ok(min>.4,'small tracking disturbances should not erase every cycle');
 });
-test('quiet shoulder noise and isolated large depth spikes never cross the first acceleration threshold',()=>{
+test('quiet shoulder noise and isolated large landmark spikes never cross the first acceleration threshold',()=>{
  for(const seed of [1,7,53,691]){
   const r=new ShoulderRhythm(),rng=random(seed);let peak=0;
   for(let i=0;i<30*30;i++){

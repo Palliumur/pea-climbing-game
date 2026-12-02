@@ -9,19 +9,19 @@
 <button id="reset">Reset</button><output id="status"></output></aside>
 <script type="module">
 import {PeaSimulation} from '../../dist/simulation.js?v=affordance-1';
-import {SupportFocus} from '../../dist/affordance.js?v=shoulder-window-3';
+import {SupportFocus,BASE_TEMPO} from '../../dist/affordance.js?v=shoulder-shrug-4';
 import {PeaScene} from '../../dist/scene.js?v=affordance-1';
 const params=new URLSearchParams(location.search),sim=new PeaSimulation(),focus=new SupportFocus();
 const direction=document.querySelector('#direction'),effort=document.querySelector('#effort'),view=document.querySelector('#view'),play=document.querySelector('#play'),status=document.querySelector('#status');
 const world=new PeaScene(document.querySelector('#scene'),sim);let running=false,last=0;
-function seek(){sim.reset();focus.reset();for(let i=0;i<Number(params.get('time')??38)*30;i++){sim.setDirection(Number(direction.value));const f=focus.update(sim,1/30,Number(effort.value));sim.step(1/30,f.rate);}world.reset();}
+function seek(){sim.reset();focus.reset();for(let i=0;i<Number(params.get('time')??38)*30;i++){sim.setDirection(Number(direction.value));const f=focus.update(sim,1/30,Number(effort.value));sim.step(1/30,BASE_TEMPO*f.rate);}world.reset();}
 direction.value=params.get('direction')??.9;view.value=params.get('view')??'wide';seek();
 play.onclick=()=>{running=!running;play.textContent=running?'Pause':'Play';};
 document.querySelector('#reset').onclick=()=>{sim.reset();focus.reset();world.reset();};
 function frame(now){const dt=last?Math.min(.06,(now-last)/1000):0;last=now;
 sim.setDirection(Number(direction.value));const feedback=focus.update(sim,dt,Number(effort.value));world.setFocus(feedback);
-if(running)sim.step(dt,feedback.rate);world.overview=view.value==='wide';world.render(now/1000,true);
-status.value=`${feedback.id??'No focus'} · tempo ${feedback.rate.toFixed(2)} · ${sim.phase}`;
+if(running)sim.step(dt,BASE_TEMPO*feedback.rate);world.overview=view.value==='wide';world.render(now/1000,true);
+status.value=`${feedback.id??'No focus'} · tempo ${(BASE_TEMPO*feedback.rate).toFixed(2)} · ${sim.phase}`;
 document.body.dataset.focus=feedback.id??'';document.body.dataset.programs=world.renderer.info.programs.length;
 requestAnimationFrame(frame);}requestAnimationFrame(frame);
 </script></body></html>
