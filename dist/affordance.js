@@ -20,24 +20,27 @@ export function shoulderBonus(profile,effort){
 // axis is a fallback when the head is out of frame. No z is read.
 // Pixel aspect correction and shoulder-width normalization remove dependence
 // on video shape, camera distance, and whole-body translation. No z is read.
-export function shoulderLiftFromLandmarks(points,aspect=1){
- const ids=[11,12,23,24];
- if(!Number.isFinite(aspect)||aspect<=0||ids.some(i=>{
-  const p=points?.[i];return !p||![p.x,p.y].every(Number.isFinite)||
-   (p.visibility??1)<.55||p.x<0||p.x>1||p.y<0||p.y>1;
- }))return null;
- const [l,r,lh,rh]=ids.map(i=>({x:points[i].x*aspect,y:points[i].y}));
- const sx=(l.x+r.x)/2,sy=(l.y+r.y)/2,hx=(lh.x+rh.x)/2,hy=(lh.y+rh.y)/2;
- const torsoLength=Math.hypot(sx-hx,sy-hy),width=Math.hypot(l.x-r.x,l.y-r.y);
- if(torsoLength<.07||width<.04)return null;
- let ux=sx-hx,uy=sy-hy;
- const ears=[points[7],points[8]];
- if(ears.every(p=>p&&[p.x,p.y].every(Number.isFinite)&&(p.visibility??1)>=.55&&p.x>=0&&p.x<=1&&p.y>=0&&p.y<=1)){
-  const dx=(ears[0].x+ears[1].x)*aspect/2-sx,dy=(ears[0].y+ears[1].y)/2-sy;
-  if(Math.hypot(dx,dy)>.04){ux=dx;uy=dy;}
- }
- return ((l.x-r.x)*ux+(l.y-r.y)*uy)/(Math.hypot(ux,uy)*width);
+function shoulderObservation(points,aspect=1,preferred=null,holding=false){
+ const valid=(p,threshold)=>p&&[p.x,p.y].every(Number.isFinite)&&(p.visibility??1)>=threshold&&p.x>=-.02&&p.x<=1.02&&p.y>=-.02&&p.y<=1.02;
+ if(!Number.isFinite(aspect)||aspect<=0||![11,12].every(i=>valid(points?.[i],holding?.25:.35)))return null;
+ const point=i=>({x:points[i].x*aspect,y:points[i].y});
+ const l=point(11),r=point(12),sx=(l.x+r.x)/2,sy=(l.y+r.y)/2;
+ const width=Math.hypot(l.x-r.x,l.y-r.y);if(width<.04)return null;
+ let anchor,ux,uy,source;
+ if([7,8].every(i=>valid(points?.[i],preferred==='head'?.15:.35))){
+  const a=point(7),b=point(8);anchor={x:(a.x+b.x)/2,y:(a.y+b.y)/2};
+  ux=anchor.x-sx;uy=anchor.y-sy;source='head';
+ }else if([23,24].every(i=>valid(points?.[i],preferred==='hips'?.15:.25))){
+  const a=point(23),b=point(24);anchor={x:(a.x+b.x)/2,y:(a.y+b.y)/2};
+  ux=sx-anchor.x;uy=sy-anchor.y;source='hips';
+ }else return null;
+ const length=Math.hypot(ux,uy);if(length<.04)return null;
+ ux/=length;uy/=length;
+ const left=((l.x-anchor.x)*ux+(l.y-anchor.y)*uy)/width;
+ const right=((r.x-anchor.x)*ux+(r.y-anchor.y)*uy)/width;
+ return {raw:left-right,left,right,width,source};
 }
+export function shoulderLiftFromLandmarks(points,aspect=1){return shoulderObservation(points,aspect)?.raw??null;}
 
 // Alternating shrugs are a windowed activity signal, not a metronome test.
 // No fast-period cutoff: reliable movement saturates at the effort ceiling.
@@ -68,32 +71,34 @@ export class ShoulderRhythm{
   this.lastTime=null;this.lastMotion=-Infinity;this.lastSeen=-Infinity;this.lastEvent=-Infinity;
   this.filtered=null;this.extreme=0;this.direction=0;this.hysteresis=.055;
   this.effort=0;this.ready=false;this.cadence=0;this.amplitude=0;this.coherence=0;
-  this.sampleRate=0;this.status='initializing';
+  this.sampleRate=0;this.status='initializing';this.source=null;this.sideRatio=0;
  }
  value(now){const grace=clamp(.8/Math.max(.5,this.cadence),.35,1.1);
   return this.effort*Math.exp(-Math.max(0,now-this.lastMotion-grace)/.45)*
   Math.exp(-Math.max(0,now-this.lastSeen-.18)/.18);}
  snapshot(now){
   const effort=this.value(now),recent=now-this.lastEvent<1.5;
-  return {ready:this.ready,status:now-this.lastSeen>.18?'low-confidence':effort>.025?'recognized':
-   this.ready?'ready':this.status,effort,cadence:recent?this.cadence:0,
-   amplitude:recent?this.amplitude:0,coherence:this.coherence,sampleRate:this.sampleRate};
+  return {ready:this.ready,status:now-this.lastSeen>.30?'low-confidence':effort>.025?'recognized':
+   this.ready?this.status==='recognized'?'ready':this.status:this.status,effort,cadence:recent?this.cadence:0,
+   amplitude:recent?this.amplitude:0,coherence:this.coherence,sampleRate:this.sampleRate,sideRatio:this.sideRatio};
  }
  update(points,now,aspect=1){
-  const raw=shoulderLiftFromLandmarks(points,aspect);
-  if(raw===null){
+  const observation=shoulderObservation(points,aspect,this.source,this.ready);
+  if(!observation){
    this.status='low-confidence';return this.value(now);
   }
+  const {raw,left,right,source}=observation;
   if(this.lastTime!==null&&now<=this.lastTime)return this.value(this.lastTime);
   // Reacquisition must not undo the decay that occurred while points were
   // missing. Fresh movement can rebuild the response; a fresh frame cannot.
-  if(this.lastTime!==null&&now-this.lastTime>.18){
+  if(this.lastTime!==null&&now-this.lastTime>.55){
    this.effort=this.value(now);this.turns=[];this.history=[];this.rawWindow=[];
    this.direction=0;this.extreme=this.filtered??0;this.coherence=0;this.cadence=0;
   }
-  if(this.lastTime!==null&&now-this.lastTime>.7)this.reset();
+  if(this.lastTime!==null&&now-this.lastTime>.9)this.reset();
   const dt=this.lastTime===null?1/30:now-this.lastTime;
-  this.lastTime=now;this.lastSeen=now;
+  if(this.source&&this.source!==source){this.turns=[];this.history=[];this.rawWindow=[];this.direction=0;}
+  this.source=source;this.lastTime=now;this.lastSeen=now;
   this.sampleRate=this.sampleRate?mix(this.sampleRate,1/dt,1-Math.exp(-dt/.8)):1/dt;
   this.rawWindow.push(raw);if(this.rawWindow.length>3)this.rawWindow.shift();
   let clean=raw;
@@ -121,7 +126,7 @@ export class ShoulderRhythm{
   // return excursion; crossing a fixed neutral line is no longer necessary.
   this.filtered+=(clean-this.neutral-this.filtered)*(1-Math.exp(-dt/.035));
   const v=this.filtered;
-  this.history.push({t:now,v});this.history=this.history.filter(p=>now-p.t<=3.5);
+  this.history.push({t:now,v,left,right});this.history=this.history.filter(p=>now-p.t<=3.5);
   let turn=null;
   if(!this.direction){
    if(Math.abs(v-this.extreme)>this.hysteresis){this.direction=Math.sign(v-this.extreme);this.extreme=v;}
@@ -144,15 +149,19 @@ export class ShoulderRhythm{
     this.coherence=periodicity(this.history,halfPeriod*2);
     const drive=.55+.45*clamp((this.cadence-.4)/1.6);
     const quality=ease(.35,.70,this.coherence);
-    // Both shoulders must take the higher position. Repeatedly lifting just
-    // one shoulder produces peaks and troughs too, but is not alternation.
-    const levels=this.turns.map(p=>p.v+this.neutral);
-    const alternating=Math.min(...levels)<-.025&&Math.max(...levels)>.025;
-    const target=alternating?this.amplitude*drive*quality:0;
+    // Detect both shoulders' own excursions, rather than requiring the
+    // shoulder line to cross screen-horizontal. A held lean creates a bias.
+    const recent=this.history.filter(p=>now-p.t<Math.min(3.5,Math.max(1.2,halfPeriod*5)));
+    const range=key=>{const a=recent.map(p=>p[key]).sort((a,b)=>a-b);return a.length?a[Math.floor((a.length-1)*.9)]-a[Math.floor((a.length-1)*.1)]:0;};
+    const lrange=range('left'),rrange=range('right');
+    this.sideRatio=Math.min(lrange,rrange)/Math.max(.0001,lrange,rrange);
+    const bothSides=ease(.10,.35,this.sideRatio)*ease(.015,.05,Math.min(lrange,rrange));
+    const target=this.amplitude*drive*quality*bothSides;
+    this.status=bothSides<.2?'one-side-only':quality<.15?'unstable-motion':this.amplitude<.1?'small-motion':'ready';
     // Bad timing never deletes a valid response; confidence falls smoothly.
     const current=this.value(now);
     this.effort=mix(current,target,target>current?.68:.20);
-    this.lastMotion=now;this.status=this.effort>.025?'recognized':'ready';
+    this.lastMotion=now;if(this.effort>.025)this.status='recognized';
    }
   }
   return this.value(now);

@@ -3,9 +3,9 @@ import {SUPPORTS,shellGap,firstTouch} from './supports.js?v=spatial-orbit-1';
 export const CONFIG=Object.freeze({poleX:.72,poleRadius:.10,poleHeight:10.5,growthSpeed:.061,turnRate:.25,orbitPeriod:18,orbitWidth:.16,orbitDepth:.58,flexLength:1.75,wrapDuration:8.4,minY:.22,maxY:10.0,maxX:5.2,maxAngle:65*Math.PI/180});
 export const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
 // Use the whole torso axis. Arm, hand and head poses do not control direction.
-export function bodyPoseFromLandmarks(landmarks,aspect=1){
+export function bodyPoseFromLandmarks(landmarks,aspect=1,{threshold=.55,margin=0}={}){
  const ids=[11,12,23,24];
- if(ids.some(i=>{const p=landmarks?.[i];return !p||(p.visibility??1)<.55||p.x<0||p.x>1||p.y<0||p.y>1;}))return null;
+ if(ids.some(i=>{const p=landmarks?.[i];return !p||![p.x,p.y].every(Number.isFinite)||(p.visibility??1)<threshold||p.x< -margin||p.x>1+margin||p.y< -margin||p.y>1+margin;}))return null;
  const midpoint=(a,b)=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2,z:((a.z??0)+(b.z??0))/2});
  const shoulders=midpoint(landmarks[11],landmarks[12]),hips=midpoint(landmarks[23],landmarks[24]);
  const height=hips.y-shoulders.y;if(height<.08)return null;

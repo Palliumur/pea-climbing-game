@@ -1,6 +1,7 @@
-import {PeaSimulation, bodyPoseFromLandmarks} from './simulation.js?v=shoulder-shrug-4';
+import {PeaSimulation} from './simulation.js?v=tracking-5';
+import {BodyTracking} from './tracking.js?v=tracking-5';
 import {PeaScene} from './scene.js?v=affordance-1';
-import {ShoulderRhythm,SupportFocus,BASE_TEMPO} from './affordance.js?v=shoulder-shrug-4';
+import {ShoulderRhythm,SupportFocus,BASE_TEMPO} from './affordance.js?v=tracking-5';
 
 const video = document.getElementById('video');
 const overlay = document.getElementById('poseOverlay');
@@ -15,6 +16,7 @@ const framing = 'Keep your shoulders and hips in view.';
 
 const sim = new PeaSimulation();
 const shoulders = new ShoulderRhythm(), focus = new SupportFocus();
+const bodyTracking=new BodyTracking();
 for (let i = 0; i < 1680; i++) {
   sim.setDirection(sim.time < 17 ? -.68 : .68);
   sim.step(.05);
@@ -29,7 +31,7 @@ let previousFrame = 0;
 let errorTimer;
 let diagnostics=null;
 if(new URLSearchParams(location.search).get('diagnostics')==='shoulders'){
-  import('./diagnostics.js?v=shoulder-shrug-4').then(({createDiagnostics})=>{diagnostics=createDiagnostics();});
+  import('./diagnostics.js?v=tracking-5').then(({createDiagnostics})=>{diagnostics=createDiagnostics();});
 }
 
 function showHint(message, error = false) {
@@ -40,7 +42,7 @@ function showHint(message, error = false) {
 function beginGrowth() {
   if (!started) {
     sim.reset();
-    focus.reset();shoulders.reset();
+    focus.reset();shoulders.reset();bodyTracking.reset();
     world.reset();
     started = true;
   }
@@ -108,6 +110,7 @@ function closeCamera(message) {
   const old = session;
   session = null;
   shoulders.reset();
+  bodyTracking.reset();
   old?.stream?.getTracks().forEach(track => track.stop());
   video.pause();
   video.srcObject = null;
@@ -183,10 +186,7 @@ async function openCamera() {
 function infer(now) {
   const current = session;
   if (!current?.detector) return;
-  if (current.tracking && now - current.lastSeen > 500) {
-    current.tracking = false;
-    showHint(framing);
-  }
+  current.tracking=bodyTracking.read(now/1000).active;
   if (video.readyState < 2 || video.currentTime === current.lastVideoTime) {
     if (current.lastInference && now - current.lastInference > 500) {
       clearPose();
@@ -198,16 +198,24 @@ function infer(now) {
   current.lastVideoTime = video.currentTime;
   current.lastInference = now;
   try {
+    const startedAt=performance.now();
     const {landmarks} = current.detector.detectForVideo(video, now);
-    const body = bodyPoseFromLandmarks(landmarks?.[0], video.videoWidth / video.videoHeight);
-    drawPose(landmarks?.[0], body);
-    if (body) {
-      sim.setDirection(body.direction);
+    current.inferenceMs=performance.now()-startedAt;
+    if(current.lastResultAt){const fps=1000/(now-current.lastResultAt);current.detectorFps=current.detectorFps ? .8*current.detectorFps+.2*fps : fps;}
+    current.lastResultAt=now;
+    const reading=bodyTracking.update(landmarks?.[0],now/1000,video.videoWidth/video.videoHeight);
+    drawPose(landmarks?.[0],reading.status==='tracked'?reading.body:null);
+    // Shoulder observations are independent: weak hips must not erase a good
+    // shoulder signal. Body loss only pauses growth after its own grace time.
+    shoulders.update(landmarks?.[0],now/1000,video.videoWidth/video.videoHeight);
+    current.tracking=reading.active;
+    if (reading.active) {
+      sim.setDirection(reading.direction);
       current.lastSeen = now;
       current.tracking = true;
       shoulders.update(landmarks?.[0],now/1000,video.videoWidth/video.videoHeight);
       showHint('Lean left or right. The pea explores in 3D.');
-    } else shoulders.update(null,now/1000);
+    } else showHint(framing);
   } catch {
     closeCamera('Tracking interrupted. Enable the camera to retry.');
   }
@@ -226,7 +234,7 @@ window.addEventListener('keydown', event => {
     showHint('Left / right to guide. The pea explores in 3D.');
   } else if (started && event.key.toLowerCase() === 'r') {
     sim.reset();
-    focus.reset();shoulders.reset();
+    focus.reset();shoulders.reset();bodyTracking.reset();
     world.reset();
     manualDegrees = 0;
   } else if (started && event.code === 'Space' && event.target !== button) {
@@ -240,11 +248,13 @@ function frame(now) {
   previousFrame = now;
   const visible = !document.hidden;
   if (visible) infer(now);
+  const bodyReading=bodyTracking.read(now/1000);
+  if(session?.detector)session.tracking=bodyReading.active;
   const active = visible && !paused && (manual || session?.tracking === true);
   const feedback=focus.update(sim,dt,session?.tracking?shoulders.value(now/1000):0,active);
   feedback.tempo=BASE_TEMPO*feedback.rate;
   diagnostics?.update({now:now/1000,shoulders:shoulders.snapshot(now/1000),feedback,
-    tracking:session?.tracking===true,paused,phase:sim.phase});
+    tracking:session?.tracking===true,paused,phase:sim.phase,bodyReading,inferenceMs:session?.inferenceMs??0,detectorFps:session?.detectorFps??0});
   world.setFocus(feedback);
   if (active) sim.step(dt,feedback.tempo);
   world.render(now / 1000, active);
