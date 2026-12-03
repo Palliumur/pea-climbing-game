@@ -47,8 +47,16 @@ export function shoulderLiftFromLandmarks(points,aspect=1){return shoulderObserv
 const median=values=>{const a=values.slice().sort((a,b)=>a-b);return a.length?a[Math.floor(a.length/2)]:0;};
 const ease=(a,b,x)=>{const t=clamp((x-a)/(b-a));return t*t*(3-2*t);};
 function periodicity(samples,period){
+ // Remove a slow postural drift before comparing cycles. A person can keep
+ // steering into a lean while alternating their shoulders.
+ const t0=samples[0].t,meanT=samples.reduce((s,p)=>s+p.t-t0,0)/samples.length;
+ const meanV=samples.reduce((s,p)=>s+p.v,0)/samples.length;
+ let tv=0,tt=0;
+ for(const p of samples){const t=p.t-t0-meanT;tv+=t*(p.v-meanV);tt+=t*t;}
+ const slope=tt>0?tv/tt:0;
+ samples=samples.map(p=>({t:p.t,v:p.v-meanV-slope*(p.t-t0-meanT)}));
  let best=0;
- for(const factor of [.85,.925,1,1.075,1.15]){
+ for(const factor of [.7,.8,.9,1,1.1,1.25,1.4]){
   const lag=period*factor,pairs=[];let j=0;
   for(const p of samples){
    const at=p.t-lag;if(at<samples[0].t)continue;
@@ -68,19 +76,20 @@ export class ShoulderRhythm{
  constructor(){this.reset();}
  reset(){
   this.neutral=null;this.initial=[];this.history=[];this.rawWindow=[];this.turns=[];
-  this.lastTime=null;this.lastMotion=-Infinity;this.lastSeen=-Infinity;this.lastEvent=-Infinity;
-  this.filtered=null;this.extreme=0;this.direction=0;this.hysteresis=.055;
+  this.lastTime=null;this.lastMotion=-Infinity;this.lastSeen=-Infinity;this.lastEvent=-Infinity;this.lastEvaluation=null;
+  this.filtered=null;this.extreme=0;this.direction=0;this.hysteresis=.028;
   this.effort=0;this.ready=false;this.cadence=0;this.amplitude=0;this.coherence=0;
-  this.sampleRate=0;this.status='initializing';this.source=null;this.sideRatio=0;
+  this.sampleRate=0;this.status='initializing';this.source=null;this.sideRatio=0;this.excursion=0;
  }
  value(now){const grace=clamp(.8/Math.max(.5,this.cadence),.35,1.1);
   return this.effort*Math.exp(-Math.max(0,now-this.lastMotion-grace)/.45)*
   Math.exp(-Math.max(0,now-this.lastSeen-.18)/.18);}
  snapshot(now){
   const effort=this.value(now),recent=now-this.lastEvent<1.5;
-  return {ready:this.ready,status:now-this.lastSeen>.30?'low-confidence':effort>.025?'recognized':
+  return {ready:this.ready,status:now-this.lastSeen>.30?'low-confidence':effort>.15?'recognized':
    this.ready?this.status==='recognized'?'ready':this.status:this.status,effort,cadence:recent?this.cadence:0,
-   amplitude:recent?this.amplitude:0,coherence:this.coherence,sampleRate:this.sampleRate,sideRatio:this.sideRatio};
+   amplitude:recent?this.amplitude:0,excursion:recent?this.excursion:0,
+   coherence:this.coherence,sampleRate:this.sampleRate,sideRatio:this.sideRatio};
  }
  update(points,now,aspect=1){
   const observation=shoulderObservation(points,aspect,this.source,this.ready);
@@ -93,11 +102,11 @@ export class ShoulderRhythm{
   // missing. Fresh movement can rebuild the response; a fresh frame cannot.
   if(this.lastTime!==null&&now-this.lastTime>.55){
    this.effort=this.value(now);this.turns=[];this.history=[];this.rawWindow=[];
-   this.direction=0;this.extreme=this.filtered??0;this.coherence=0;this.cadence=0;
+   this.direction=0;this.extreme=this.filtered??0;this.coherence=0;this.cadence=0;this.lastEvaluation=null;
   }
   if(this.lastTime!==null&&now-this.lastTime>.9)this.reset();
   const dt=this.lastTime===null?1/30:now-this.lastTime;
-  if(this.source&&this.source!==source){this.turns=[];this.history=[];this.rawWindow=[];this.direction=0;}
+  if(this.source&&this.source!==source){this.turns=[];this.history=[];this.rawWindow=[];this.direction=0;this.lastEvaluation=null;}
   this.source=source;this.lastTime=now;this.lastSeen=now;
   this.sampleRate=this.sampleRate?mix(this.sampleRate,1/dt,1-Math.exp(-dt/.8)):1/dt;
   this.rawWindow.push(raw);if(this.rawWindow.length>3)this.rawWindow.shift();
@@ -115,7 +124,7 @@ export class ShoulderRhythm{
     this.neutral=(sorted[Math.floor(sorted.length*.1)]+sorted[Math.floor(sorted.length*.9)])/2;
     if(sorted.at(-1)-sorted[0]<.14){
      const noise=median(this.initial.slice(1).map((p,i)=>Math.abs(p.v-this.initial[i].v)));
-     this.hysteresis=clamp(noise*3,.055,.085);
+     this.hysteresis=clamp(noise*1.5,.028,.050);
     }
     this.filtered=clean-this.neutral;this.extreme=this.filtered;
     this.ready=true;this.status='ready';
@@ -124,6 +133,7 @@ export class ShoulderRhythm{
   }
   // The impulse filter removes isolated landmark spikes. Extrema require a meaningful
   // return excursion; crossing a fixed neutral line is no longer necessary.
+  this.neutral+=(clean-this.neutral)*(1-Math.exp(-dt/.55));
   this.filtered+=(clean-this.neutral-this.filtered)*(1-Math.exp(-dt/.035));
   const v=this.filtered;
   this.history.push({t:now,v,left,right});this.history=this.history.filter(p=>now-p.t<=3.5);
@@ -145,23 +155,29 @@ export class ShoulderRhythm{
     const halfPeriod=median(intervals);
     this.cadence=1/(2*halfPeriod);
     const excursions=this.turns.slice(1).map((p,i)=>Math.abs(p.v-this.turns[i].v)/2);
-    this.amplitude=clamp((median(excursions)-.035)/.19);
-    this.coherence=periodicity(this.history,halfPeriod*2);
-    const drive=.55+.45*clamp((this.cadence-.4)/1.6);
-    const quality=ease(.35,.70,this.coherence);
+    this.excursion=median(excursions);
+    // Once the movement clears the noise floor, cadence carries most of the
+    // drive. Fast small shrugs must not need the huge anatomical displacement
+    // used by the original synthetic fixtures.
+    this.amplitude=ease(.020,.035,this.excursion);
+    const recent=this.history.filter(p=>now-p.t<Math.min(2.8,Math.max(2,halfPeriod*5)));
+    this.coherence=periodicity(recent,halfPeriod*2);
+    const drive=.40+.60*clamp((this.cadence-.4)/1.6);
+    const quality=ease(.50,.75,this.coherence);
     // Detect both shoulders' own excursions, rather than requiring the
     // shoulder line to cross screen-horizontal. A held lean creates a bias.
-    const recent=this.history.filter(p=>now-p.t<Math.min(3.5,Math.max(1.2,halfPeriod*5)));
     const range=key=>{const a=recent.map(p=>p[key]).sort((a,b)=>a-b);return a.length?a[Math.floor((a.length-1)*.9)]-a[Math.floor((a.length-1)*.1)]:0;};
     const lrange=range('left'),rrange=range('right');
     this.sideRatio=Math.min(lrange,rrange)/Math.max(.0001,lrange,rrange);
-    const bothSides=ease(.10,.35,this.sideRatio)*ease(.015,.05,Math.min(lrange,rrange));
+    const bothSides=ease(.10,.35,this.sideRatio)*ease(.006,.015,Math.min(lrange,rrange));
     const target=this.amplitude*drive*quality*bothSides;
     this.status=bothSides<.2?'one-side-only':quality<.15?'unstable-motion':this.amplitude<.1?'small-motion':'ready';
     // Bad timing never deletes a valid response; confidence falls smoothly.
     const current=this.value(now);
-    this.effort=mix(current,target,target>current?.68:.20);
-    this.lastMotion=now;if(this.effort>.025)this.status='recognized';
+    const elapsed=this.lastEvaluation===null?halfPeriod:now-this.lastEvaluation;
+    this.lastEvaluation=now;
+    this.effort=mix(current,target,1-Math.exp(-Math.min(.5,elapsed)/.5));
+    this.lastMotion=now;if(this.effort>.15)this.status='recognized';
    }
   }
   return this.value(now);
@@ -206,9 +222,10 @@ export class SupportFocus{
   else {this.pending=next;this.dwell=0;}
   if(!active||!old&&!desired){this.id=null;this.pending=null;this.dwell=0;}
   const selected=candidates.find(c=>c.support.id===this.id);
-  let targetBase=1,bonus=0,influence=0;
+  let targetBase=1,bonus=0,influence=0,threshold=null;
   if(selected){
    const profile=supportProfile(selected.support);
+   threshold=profile.threshold;
    influence=clamp((2.1-selected.gap)/1.15);
    influence=influence*influence*(3-2*influence);
    bonus=shoulderBonus(profile,effort);
@@ -221,6 +238,6 @@ export class SupportFocus{
   this.rate+=(targetBase*(1+bonus)-this.rate)*ease;
   this.response=Math.max(0,this.rate/this.baseRate-1);
   return {id:this.id,rate:this.rate,baseRate:this.baseRate,response:this.response,
-   requestedBonus:bonus,gap:selected?.gap??null,influence};
+   requestedBonus:bonus,threshold,gap:selected?.gap??null,influence};
  }
 }

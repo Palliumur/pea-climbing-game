@@ -1,4 +1,4 @@
-import {bodyPoseFromLandmarks} from './simulation.js?v=tracking-5';
+import {bodyPoseFromLandmarks} from './simulation.js?v=tracking-6';
 const names={11:'左肩',12:'右肩',23:'左髋',24:'右髋'};
 export class BodyTracking{
  constructor(){this.reset();}

@@ -1,7 +1,7 @@
-import {PeaSimulation} from './simulation.js?v=tracking-5';
-import {BodyTracking} from './tracking.js?v=tracking-5';
+import {PeaSimulation} from './simulation.js?v=tracking-6';
+import {BodyTracking} from './tracking.js?v=tracking-6';
 import {PeaScene} from './scene.js?v=affordance-1';
-import {ShoulderRhythm,SupportFocus,BASE_TEMPO} from './affordance.js?v=tracking-5';
+import {ShoulderRhythm,SupportFocus,BASE_TEMPO} from './affordance.js?v=tracking-6';
 
 const video = document.getElementById('video');
 const overlay = document.getElementById('poseOverlay');
@@ -31,7 +31,7 @@ let previousFrame = 0;
 let errorTimer;
 let diagnostics=null;
 if(new URLSearchParams(location.search).get('diagnostics')==='shoulders'){
-  import('./diagnostics.js?v=tracking-5').then(({createDiagnostics})=>{diagnostics=createDiagnostics();});
+  import('./diagnostics.js?v=tracking-6').then(({createDiagnostics})=>{diagnostics=createDiagnostics();});
 }
 
 function showHint(message, error = false) {
@@ -213,7 +213,6 @@ function infer(now) {
       sim.setDirection(reading.direction);
       current.lastSeen = now;
       current.tracking = true;
-      shoulders.update(landmarks?.[0],now/1000,video.videoWidth/video.videoHeight);
       showHint('Lean left or right. The pea explores in 3D.');
     } else showHint(framing);
   } catch {
